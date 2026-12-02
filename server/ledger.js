@@ -16,7 +16,12 @@
     coffee: [{ cur: 'green', cost: 200, limit: 10 }, { cur: 'honor', cost: 500, limit: 2 }],   // 商店兌換：貨幣／價格／每週上限
     coffeeHold: 999,                          // 咖啡持有上限
     autoCoffee: 5,                            // 每天最多自動使用幾杯（自動連打體力不足時）
-    aff: {}                                   // { 角色名: { title, costs:[每級所需白方塊…] } }
+    aff: {},                                  // { 角色名: { title, costs:[每級所需白方塊…] } }
+    login: {                                  // 每日登入獎勵
+      week: ['色慾', '憤怒', '暴食', '忌妒', '怠惰', '傲慢', '貪婪'].map(a => ({ attr: a, n: 5 })),   // 週一～週日：當天主題屬性的銅・銀・金素材各 n 顆
+      streak: [{ t: 'cur', k: 'green', n: 100 }, { t: 'cur', k: 'white', n: 100 }, { t: 'cur', k: 'green', n: 200 }, { t: 'cur', k: 'letter', n: 1 },
+               { t: 'cur', k: 'ticket', n: 10 }, { t: 'cur', k: 'gold', n: 20 }, { t: 'cur', k: 'stone', n: 10 }]   // 連續登入第 1～7 天（第 7 天之後從第 1 天重新循環）
+    }
   };
   const num = (v, d) => { v = Math.floor(+v); return Number.isFinite(v) ? v : d; };
 
@@ -24,13 +29,14 @@
     const cfg = Object.assign({}, DEFAULT, cfgIn || {});
     cfg.stam = Object.assign({}, DEFAULT.stam, (cfgIn && cfgIn.stam) || {});
     cfg.stam.cost = Object.assign({}, DEFAULT.stam.cost, ((cfgIn && cfgIn.stam) || {}).cost || {});
+    cfg.login = Object.assign({}, DEFAULT.login, (cfgIn && cfgIn.login) || {});
     const S = cfg.stam, TZ = num(cfg.tz, 8) * 36e5;
     const dayKey = now => new Date(now + TZ).toISOString().slice(0, 10);
     const weekKey = now => { const d = new Date(now + TZ), dow = (d.getUTCDay() + 6) % 7;   // 週一 00:00 起算
       return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - dow * DAY).toISOString().slice(0, 10); };
 
     const fresh = (now, opt) => {
-      const l = { v: 1, stam: { v: S.init, t: now }, coffee: 0, wk: { k: weekKey(now), c: {} }, ac: { k: dayKey(now), n: 0 }, aff: {} };
+      const l = { v: 1, stam: { v: S.init, t: now }, coffee: 0, wk: { k: weekKey(now), c: {} }, ac: { k: dayKey(now), n: 0 }, aff: {}, dl: { k: '', s: 0, p: null } };
       if (opt && opt.gm) { l.stam.v = S.hard; l.coffee = 99; }       // GM 測試帳號：體力存滿、咖啡 99
       return l;
     };
@@ -47,6 +53,8 @@
       if (l.ac.k !== dayKey(now)) l.ac = { k: dayKey(now), n: 0 };
       l.ac.n = Math.max(0, num(l.ac.n, 0));
       if (!l.aff || typeof l.aff !== 'object' || Array.isArray(l.aff)) l.aff = {};
+      if (!l.dl || typeof l.dl !== 'object') l.dl = { k: '', s: 0, p: null };
+      l.dl.k = typeof l.dl.k === 'string' ? l.dl.k : ''; l.dl.s = Math.max(0, num(l.dl.s, 0)); if (!Array.isArray(l.dl.p) || !l.dl.p.length) l.dl.p = null;
       const ms = S.sec * 1000;
       if (l.stam.t > now) l.stam.t = now;                              // 時鐘被往回調：把起點拉回現在
       if (l.stam.v >= S.max) l.stam.t = now;                           // 滿格不累積
@@ -62,8 +70,32 @@
       const c = roll(clone(l), now), ms = S.sec * 1000;
       const next = c.stam.v >= S.max ? 0 : Math.max(0, Math.ceil((c.stam.t + ms - now) / 1000));
       const full = c.stam.v >= S.max ? 0 : (S.max - c.stam.v - 1) * S.sec + next;
-      return { v: c.stam.v, max: S.max, next, full, coffee: c.coffee, wk: c.wk.c, acUsed: c.ac.n, acLeft: Math.max(0, cfg.autoCoffee - c.ac.n), aff: c.aff };
+      return { login: loginPreview(l, now), v: c.stam.v, max: S.max, next, full, coffee: c.coffee, wk: c.wk.c, acUsed: c.ac.n, acLeft: Math.max(0, cfg.autoCoffee - c.ac.n), aff: c.aff };
     }
+    /* ---- 每日登入 ----
+       每天第一次領取：週間素材（依星期，當天主題屬性的銅・銀・金各 n 顆）＋連續登入獎勵（第 1～7 天，之後循環）。
+       「連續」＝昨天也有領；中斷一天就從第 1 天重新開始。以 cfg.tz 的 00:00 換日。
+       領取後先把獎勵放在 dl.p（待確認），遊戲端入帳後呼叫 loginAck 清除；中途斷線時下次登入可補發。 */
+    const weekday = now => (new Date(now + TZ).getUTCDay() + 6) % 7;                // 週一＝0 … 週日＝6
+    const loginItems = (now, day) => {
+      const w = cfg.login.week[weekday(now)] || {}, out = [];
+      if (w.attr) for (let g = 0; g < 3; g++) out.push({ t: 'mat', k: w.attr, g, n: w.n || 5 });   // g：0 銅／1 銀／2 金
+      const st = cfg.login.streak[day - 1]; if (st) out.push(Object.assign({}, st));
+      return out;
+    };
+    function loginPreview(l, now) {
+      const c = roll(JSON.parse(JSON.stringify(l)), now), today = dayKey(now), done = c.dl.k === today, len = cfg.login.streak.length || 1;
+      const streak = done ? c.dl.s : (c.dl.k === dayKey(now - DAY) ? c.dl.s + 1 : 1), day = ((streak - 1) % len) + 1;
+      return { claimed: done, streak, day, len, weekday: weekday(now), attr: (cfg.login.week[weekday(now)] || {}).attr || '', items: loginItems(now, day), pending: !!c.dl.p };
+    }
+    function loginClaim(l, now) {
+      roll(l, now);
+      const today = dayKey(now); if (l.dl.k === today) return { ok: false, err: 'done' };
+      const len = cfg.login.streak.length || 1, streak = l.dl.k === dayKey(now - DAY) ? l.dl.s + 1 : 1, day = ((streak - 1) % len) + 1, items = loginItems(now, day);
+      l.dl = { k: today, s: streak, p: items };
+      return { ok: true, streak, day, len, weekday: weekday(now), attr: (cfg.login.week[weekday(now)] || {}).attr || '', items };
+    }
+    const loginAck = l => { if (l.dl) l.dl.p = null; return { ok: true }; };
     const cost = (kind, tier) => {
       const c = S.cost;
       if (kind === 'mat') return (c.mat || [])[Math.max(0, num(tier, 0))] || 0;
@@ -124,7 +156,7 @@
     }
     const affLevel = (l, name) => num((l.aff || {})[name], 0);
     const affMax = (l, name) => { const a = cfg.aff[name]; return !!(a && a.costs && a.costs.length && affLevel(l, name) >= a.costs.length); };
-    return { cfg, fresh, roll, snap, cost, spend, coffeeUse, coffeeBuy, affUp, grant, affLevel, affMax, dayKey, weekKey, KINDS };
+    return { cfg, fresh, roll, snap, cost, spend, coffeeUse, coffeeBuy, affUp, grant, loginPreview, loginClaim, loginAck, weekday, affLevel, affMax, dayKey, weekKey, KINDS };
   }
   return { make, DEFAULT };
 });

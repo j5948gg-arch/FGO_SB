@@ -329,6 +329,8 @@ const server = http.createServer(async (req, res) => {
             case 'coffeeUse': r = LG.coffeeUse(l, now); break;
             case 'coffeeBuy': r = LG.coffeeBuy(l, String(b.cur), now); break;
             case 'affUp': r = LG.affUp(l, String(b.name), now); break;
+            case 'loginClaim': r = LG.loginClaim(l, now); break;      // 每日登入：每天一次，伺服器記帳
+            case 'loginAck': r = LG.loginAck(l); break;                // 遊戲端入帳後確認（斷線補發用）
             default: return { code: 400, body: { error: 'unknown action' } };
           }
           if (r.ok) await persistLedger(u);            // 有變動才寫入（被拒絕的操作不寫）
