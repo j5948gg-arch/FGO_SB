@@ -4,8 +4,13 @@
   "private": true,
   "description": "FGO 連線伺服器（Supabase 版）",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/ledger_test.js && node test/server_ledger_test.js && node test/server_gift_test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
     "ws": "^8.18.0"

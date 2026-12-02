@@ -102,3 +102,79 @@ repo 根目錄已附 `render.yaml`（Blueprint）。步驟：
 - 伺服器會核對：登入、角色是否擁有（以雲端存檔為準）、等級上限、出招是否合法（對手端會檢查 NP／冷卻／卡種，不合法會回報並判對方違規）、兩端結果是否一致。
 - 但改裝過的客戶端仍可能：竄改自己這端的畫面數值（會造成兩端雜湊不一致而被中止，不會讓對手吃虧）、在雲端存檔裡塞資源（存檔由客戶端上傳）、自行領取榮譽獎勵。
 - 若之後要做排名賽獎勵等有實質價值的內容，建議下一步把戰鬥與資源結算搬到伺服器（需要把戰鬥引擎抽出成可在 Node 執行的模組）。
+
+
+## 帳本（體力／咖啡／親密度）— 伺服器權威
+- 規則在 `ledger.js`（純函式，遊戲端與伺服器共用）；設定在 `game-config.json`（由 `game/遊戲原始碼/gen.py` 依 Excel 產生，**要 commit**）。
+- 資料存在 `player_state.ledger`（jsonb）。已建立過資料表的專案請在 Supabase SQL Editor 執行 `supabase/migrations/001_ledger.sql`；全新專案直接執行 `supabase/schema.sql` 即可。
+- API（需登入）：`GET /api/ledger`（取得帳本）、`POST /api/ledger` `{a:'spend'|'coffeeUse'|'coffeeBuy'|'affUp', …}`。每個玩家的請求會排隊執行（不會因同時送出多個請求而少扣）；有變動就立即寫入 Supabase。
+- GM 帳號的帳本初始為：體力 999、咖啡 99。
+- **邊界**：貨幣仍存在客戶端的存檔裡，伺服器只管「次數、時間、等級」這類規則。詳見根目錄 README 的「安全邊界」。
+
+## 測試
+```bash
+npm install
+npm test        # 帳本單元測試＋伺服器 API 測試（假 Supabase，不連網路）
+```
+
+
+## 禮物箱與官方派發獎勵
+玩家在遊戲右上角有 🎁 **禮物箱**（登入後才有）。官方派發的獎勵會出現在裡面，玩家按「領取」入帳；有新禮物時會即時推播，不用重新整理。
+
+### 1. 先設定管理金鑰
+在 Render（或你的主機）的 Environment 新增 `ADMIN_TOKEN`，值填一串很長的亂碼（例如 40 個以上隨機字元）。**沒設定＝管理功能整個關閉。** 金鑰錯誤連續 10 次會鎖定該 IP 1 分鐘。
+已建立過資料庫的專案，請先在 Supabase SQL Editor 執行 `supabase/migrations/002_gifts.sql`（全新專案的 `schema.sql` 已包含）。
+
+### 2. 派發的三種方法（任選）
+**A. 管理網頁（最簡單）**　開 `https://你的網址/admin` → 貼上 `ADMIN_TOKEN` → 填對象、標題、內文、獎勵 → 送出。下方有最近的派發紀錄（已領取／已入帳人數）與「撤回」按鈕；有「維護補償」「新手禮包」「咖啡慰勞」快速範本。
+
+**B. 命令列工具**（適合批次、排程）
+```bash
+export GIFT_URL=https://你的網址.onrender.com
+export ADMIN_TOKEN=你的管理金鑰
+# 全體玩家
+node tools/send-gift.js send --to all --title "維護補償" --body "造成不便，敬請見諒" --item cur:stone:30 --item coffee:3
+# 指定玩家（逗號分開，或 --to-file 名單.txt 每行一個帳號）
+node tools/send-gift.js send --to 玩家甲,玩家乙 --title "活動獎勵" --item char:羅晟原[常駐池] --item seal:孤印:2 --expire 14
+node tools/send-gift.js list                       # 最近派發紀錄
+node tools/send-gift.js revoke --batch b1abc23     # 撤回（只能收回尚未被領走的）
+node tools/send-gift.js catalog                    # 列出可用的貨幣／刻印／角色名稱
+```
+**C. 直接呼叫 API**（給你自己的後台或腳本用）
+```bash
+curl -X POST https://你的網址/api/admin/gift -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"to":"all","title":"維護補償","body":"感謝耐心","expireDays":30,"items":[{"t":"cur","k":"stone","n":30},{"t":"coffee","n":3}]}'
+```
+欄位：`to`＝`"all"` 或帳號陣列；`title`（≤40 字）、`body`（≤500 字）、`from`（寄件者，預設「官方」）、`expireDays`（預設 30；0＝不過期）、`includeNew`（全體禮物：之後才註冊的玩家也領得到，預設否）、`items`（1～10 項）。其他端點：`GET /api/admin/gifts`（紀錄）、`POST /api/admin/gift/revoke {id|batch}`、`GET /api/admin/catalog`。
+
+### 3. 獎勵項目格式
+| 類型 | 寫法 | 說明 |
+|---|---|---|
+| 貨幣 | `{"t":"cur","k":"stone","n":30}` | `k`：stone 魔法石、diamond 鑽石、green 綠方塊、gold 金方塊、white 白方塊、honor 榮譽、ticket 皮膚券、letter 情書；數量 1～999999（玩家錢包上限 999999，超過的部分捨棄） |
+| 咖啡 | `{"t":"coffee","n":3}` | 伺服器直接入帳；超過持有上限 999 的部分捨棄 |
+| 體力 | `{"t":"stam","n":50}` | 伺服器直接入帳；最多存到 999 |
+| 角色 | `{"t":"char","k":"羅晟原[常駐池]","n":1}` | `k`＝「名稱[卡池]」（常駐池要寫 `[常駐池]`）；已滿 5 重時自動轉成方塊（和抽卡相同） |
+| 刻印 | `{"t":"seal","k":"孤印","n":2}` | 刻印背包滿 100 時轉成熔爐經驗 |
+名稱打錯字會在送出時被伺服器拒絕（清單來自 `game-config.json`，由 `gen.py` 依 Excel 產生）。
+
+### 4. 派發給誰、什麼時候看得到
+- **指定玩家**：每位收件人各一份，帳號要完全相同；找不到的帳號會在回應的 `missing` 列出，其他人照常派發。
+- **全體玩家**：只建立 1 筆，每位玩家各自領一次。預設只有「派發當下已存在的帳號」看得到；勾選 `includeNew` 則之後註冊的新玩家（在有效期內）也領得到。
+- **有效期**：預設 30 天，過期沒領就消失；已領取的紀錄會在禮物箱保留 14 天。
+- **玩家在線上**：會立刻收到通知；不在線上則下次登入時看到。
+
+### 5. 安全與限制
+- 每份禮物每位玩家只能領 **一次**（資料庫主鍵 `gift_claims(gift_id,user_id)` 把關，同時送出多個領取請求也只會成功一次）。
+- 領取時帳本類物品（咖啡、體力）由伺服器入帳；貨幣／角色／刻印由遊戲端入帳，入帳並存檔後才回報確認。若在中途斷線，下次登入會自動補發，並用本機的 `giftDone` 紀錄避免重複入帳。
+- 撤回只能收回「還沒被領走」的禮物，已經領走的獎勵不會被收回。
+- 管理金鑰不要寫進網頁或 commit；懷疑外洩就直接換掉 `ADMIN_TOKEN` 並重新部署。
+- 想直接用 SQL 派發也可以（Supabase SQL Editor）：
+  ```sql
+  -- 全體玩家（只有現有帳號領得到）
+  insert into public.gifts (audience, title, body, items, expires_at)
+  values ('all', '維護補償', '感謝耐心', '[{"t":"cur","k":"stone","n":30},{"t":"coffee","n":3}]', now() + interval '30 days');
+  -- 單一玩家（user_id 到 profiles 表查）
+  insert into public.gifts (audience, user_id, title, items)
+  values ('user', '玩家的 uuid', '活動獎勵', '[{"t":"cur","k":"honor","n":300}]');
+  ```
+  SQL 不會經過名稱檢查，請自行確認項目格式正確；也不會即時推播（玩家下次整理禮物箱或 60 秒內輪詢時才會看到）。

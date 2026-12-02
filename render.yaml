@@ -22,6 +22,8 @@ services:
         value: GM
       - key: GM_PASS         # GM 密碼（Render 自動產生，到 Environment 頁面查看）
         generateValue: true
+      - key: ADMIN_TOKEN      # 官方派發禮物用的管理金鑰（到 Render 頁面自己填一串長亂碼；沒設定＝管理功能關閉）
+        sync: false
       - key: PVP_MUL
         value: "10"
       - key: HONOR_CAP

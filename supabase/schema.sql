@@ -19,7 +19,8 @@ create table public.player_state (
   user_id     uuid primary key references public.profiles(id) on delete cascade,
   owned       jsonb,
   honor_day   text,
-  honor_n     int not null default 0
+  honor_n     int not null default 0,
+  ledger      jsonb                     -- 帳本：體力、咖啡、每週／每日計數、親密度（server/ledger.js）
 );
 
 create table public.saves (
@@ -61,5 +62,32 @@ begin
 end $$;
 create trigger saves_clamp_wallet before insert or update on public.saves
   for each row execute function public.clamp_wallet();
+
+-- 禮物箱：官方派發的獎勵。audience='user' 只給 user_id 那位玩家；audience='all' 給全體玩家（廣播，每人各自領一次）
+create table public.gifts (
+  id           uuid primary key default gen_random_uuid(),
+  audience     text not null default 'user' check (audience in ('user','all')),
+  user_id      uuid references public.profiles(id) on delete cascade,   -- audience='all' 時為 null
+  title        text not null check (char_length(title) between 1 and 40),
+  body         text not null default '' check (char_length(body) <= 500),
+  items        jsonb not null,                                          -- [{t:'cur',k:'stone',n:30},{t:'coffee',n:3},…]（見 server/README.md）
+  from_name    text not null default '官方',
+  batch        text,                                                    -- 同一次派發的批次代號（方便查詢／撤回）
+  include_new  boolean not null default false,                          -- 廣播：true＝之後才註冊的玩家也領得到
+  created_at   timestamptz not null default now(),
+  expires_at   timestamptz                                              -- null＝不過期
+);
+create index gifts_user on public.gifts (user_id);
+create index gifts_all on public.gifts (audience, created_at desc);
+-- 領取紀錄：每位玩家每份禮物只能有一筆（主鍵就是防重複領取的最後一道鎖）
+create table public.gift_claims (
+  gift_id      uuid not null references public.gifts(id) on delete cascade,
+  user_id      uuid not null references public.profiles(id) on delete cascade,
+  claimed_at   timestamptz not null default now(),
+  applied_at   timestamptz,                                             -- 遊戲端已確認入帳（斷線補發用）
+  primary key (gift_id, user_id)
+);
+alter table public.gifts       enable row level security;
+alter table public.gift_claims enable row level security;
 
 -- GM 帳號不用手動建：伺服器第一次啟動會依 GM_USER／GM_PASS 自動建立並設為 role='gm'。

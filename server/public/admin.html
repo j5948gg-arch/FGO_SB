@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>官方派發禮物</title>
+<style>
+:root{--bg:#f4f5f9;--card:#fff;--ink:#1d1f2a;--mut:#667085;--line:#d9dce6;--gold:#b8861b;--ok:#1a7f4b;--bad:#c0392b;--in:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#10131f;--card:#1a1f31;--ink:#eceef5;--mut:#9aa3ba;--line:#2e3550;--gold:#e8c46a;--ok:#5fd39a;--bad:#ff8a7a;--in:#0e1220}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Noto Sans TC",sans-serif;padding:16px}
+main{max-width:980px;margin:auto}h1{font-size:22px;margin:4px 0 12px}h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
+input,select,textarea,button{font:inherit;color:var(--ink);background:var(--in);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+textarea{width:100%;min-height:70px}input[type=text],input[type=password],input[type=number]{width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1;min-width:120px}.row>.s{flex:0 0 auto;min-width:0}
+button{cursor:pointer}button.pri{background:var(--gold);color:#fff;border-color:var(--gold);font-weight:700}button.bad{color:var(--bad)}
+.item{display:grid;grid-template-columns:130px 1fr 110px 36px;gap:6px;margin:6px 0}
+.msg{margin:8px 0;font-size:14px}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600}
+.tabs button{margin-right:6px}.hint{color:var(--mut);font-size:13px}
+@media(max-width:640px){.item{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>🎁 官方派發禮物</h1>
+<div class="card">
+  <h2>管理金鑰</h2>
+  <div class="row"><input type="password" id="tok" placeholder="輸入伺服器的 ADMIN_TOKEN" autocomplete="off"><button class="s" id="login">連線</button></div>
+  <div class="msg" id="loginMsg"></div>
+  <div class="hint">金鑰只存在這個分頁（關掉就清除），不會顯示在網址或紀錄中。</div>
+</div>
+
+<div id="app" hidden>
+<div class="card">
+  <h2>新增禮物</h2>
+  <label>派發對象</label>
+  <div class="row">
+    <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="radio" name="to" value="all" checked> 全體玩家</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="radio" name="to" value="some"> 指定玩家</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:0" id="incWrap"><input type="checkbox" id="inc"> 之後才註冊的玩家也領得到</label>
+  </div>
+  <div id="namesWrap" hidden><label>玩家帳號（每行一個，或用逗號分開；需完全相同）</label><textarea id="names" placeholder="玩家甲&#10;玩家乙"></textarea></div>
+  <div class="row"><div><label>標題（最多 40 字）</label><input type="text" id="title" maxlength="40" placeholder="例：維護補償"></div>
+  <div class="s"><label>寄件者</label><input type="text" id="from" value="官方" maxlength="20" style="width:110px"></div>
+  <div class="s"><label>有效天數（0＝不過期）</label><input type="number" id="days" value="30" min="0" max="3650" style="width:150px"></div></div>
+  <label>內文（最多 500 字）</label><textarea id="body" maxlength="500" placeholder="例：感謝大家的耐心，這是補償！"></textarea>
+  <label>獎勵（最多 10 項）</label>
+  <div id="items"></div>
+  <div class="row"><button class="s" id="addItem">＋ 新增獎勵</button>
+    <span class="hint">快速範本：</span>
+    <button class="s" data-tpl="comp">維護補償</button><button class="s" data-tpl="welcome">新手禮包</button><button class="s" data-tpl="coffee">咖啡慰勞</button></div>
+  <div class="msg" id="sendMsg"></div>
+  <button class="pri" id="send">送出</button>
+</div>
+
+<div class="card">
+  <div class="row"><h2 style="flex:1;margin:0">最近的派發紀錄</h2><button class="s" id="reload">重新整理</button></div>
+  <div style="overflow-x:auto"><table><thead><tr><th>時間</th><th>對象</th><th>標題</th><th>獎勵</th><th>領取</th><th>到期</th><th></th></tr></thead><tbody id="list"></tbody></table></div>
+  <div class="hint" style="margin-top:8px">「領取」＝已領取人數／遊戲端已確認入帳人數。撤回只能收回尚未被領走的禮物；已經領走的獎勵不會被收回。</div>
+</div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let TOK=sessionStorage.getItem('adm')||'',CAT=null;
+const CN={stone:'魔法石',diamond:'鑽石',green:'綠方塊',gold:'金方塊',white:'白方塊',honor:'榮譽',ticket:'皮膚券',letter:'情書'};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(m,p,b){const r=await fetch(p,{method:m,headers:{'Content-Type':'application/json',Authorization:'Bearer '+TOK},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error((j.error||r.status)+'');return j}
+const sum=it=>it.map(x=>x.t==='cur'?`${CN[x.k]||x.k} ×${x.n}`:x.t==='coffee'?`咖啡 ×${x.n}`:x.t==='stam'?`體力 ×${x.n}`:x.t==='char'?`角色 ${x.k}`+(x.n>1?` ×${x.n}`:''):`刻印 ${x.k} ×${x.n}`).join('、');
+function addItem(t,k,n){const d=document.createElement('div');d.className='item';
+  d.innerHTML=`<select class="t"><option value="cur">貨幣</option><option value="coffee">咖啡</option><option value="stam">體力</option><option value="char">角色</option><option value="seal">刻印</option></select><span class="kw"></span><input type="number" class="n" min="1" value="${n||1}"><button class="bad" title="移除">✕</button>`;
+  const kw=d.querySelector('.kw'),sel=d.querySelector('.t');
+  const draw=()=>{const v=sel.value;
+    if(v==='cur')kw.innerHTML='<select class="k">'+CAT.cur.map(c=>`<option value="${c}">${CN[c]||c}</option>`).join('')+'</select>';
+    else if(v==='seal')kw.innerHTML='<select class="k">'+CAT.seals.map(c=>`<option>${esc(c)}</option>`).join('')+'</select>';
+    else if(v==='char')kw.innerHTML='<input type="text" class="k" list="chars" placeholder="名稱[卡池]　例：羅晟原[常駐池]">';
+    else kw.innerHTML='<span class="hint">　</span>'};
+  sel.onchange=draw;if(t)sel.value=t;draw();if(k){const e=kw.querySelector('.k');if(e)e.value=k}
+  d.querySelector('button').onclick=()=>d.remove();$('items').appendChild(d)}
+const readItems=()=>[...$('items').children].map(d=>{const t=d.querySelector('.t').value,k=d.querySelector('.k'),n=+d.querySelector('.n').value||1;return t==='cur'||t==='char'||t==='seal'?{t,k:k?k.value.trim():'',n}:{t,n}});
+const TPL={comp:{title:'維護補償',body:'造成不便，敬請見諒，這是補償！',items:[['cur','stone',30],['coffee','',3]]},welcome:{title:'新手禮包',body:'歡迎加入！',items:[['cur','stone',30],['cur','green',200],['coffee','',2]]},coffee:{title:'咖啡慰勞',body:'辛苦了，來杯咖啡吧！',items:[['coffee','',5]]}};
+document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const t=TPL[b.dataset.tpl];$('title').value=t.title;$('body').value=t.body;$('items').innerHTML='';t.items.forEach(([a,k,n])=>addItem(a,k,n))});
+document.querySelectorAll('input[name=to]').forEach(r=>r.onchange=()=>{const some=document.querySelector('input[name=to]:checked').value==='some';$('namesWrap').hidden=!some;$('incWrap').hidden=some});
+async function load(){const j=await api('GET','/api/admin/gifts?limit=50');$('list').innerHTML=j.gifts.map(g=>`<tr><td>${new Date(g.created).toLocaleString()}</td><td>${esc(g.to)}${g.includeNew?'<br><span class="hint">含新註冊</span>':''}</td><td>${esc(g.title)}<br><span class="hint">${g.batch}</span></td><td>${esc(sum(g.items))}</td><td>${g.claimed}／${g.applied}</td><td>${g.expires?new Date(g.expires).toLocaleDateString():'不過期'}</td><td><button class="bad" data-rv="${g.id}">撤回</button></td></tr>`).join('')||'<tr><td colspan="7" class="hint">還沒有派發紀錄</td></tr>';
+  document.querySelectorAll('[data-rv]').forEach(b=>b.onclick=async()=>{if(!confirm('撤回這份禮物？（已領走的不會被收回）'))return;try{await api('POST','/api/admin/gift/revoke',{id:b.dataset.rv});load()}catch(e){alert(e.message)}})}
+async function enter(){try{CAT=await api('GET','/api/admin/catalog');sessionStorage.setItem('adm',TOK);$('loginMsg').textContent='';$('app').hidden=false;
+  if(!document.getElementById('chars')){const dl=document.createElement('datalist');dl.id='chars';dl.innerHTML=CAT.chars.map(c=>`<option value="${esc(c)}">`).join('');document.body.appendChild(dl)}
+  $('days').value=CAT.defaultDays;if(!$('items').children.length)addItem('cur','stone',30);await load()}catch(e){$('app').hidden=true;$('loginMsg').className='msg bad';$('loginMsg').textContent='連線失敗：'+e.message;sessionStorage.removeItem('adm')}}
+$('login').onclick=()=>{TOK=$('tok').value.trim();enter()};$('tok').onkeydown=e=>{if(e.key==='Enter')$('login').click()};
+$('addItem').onclick=()=>{if($('items').children.length<10)addItem()};$('reload').onclick=load;
+$('send').onclick=async()=>{const some=document.querySelector('input[name=to]:checked').value==='some',msg=$('sendMsg');msg.className='msg';msg.textContent='';
+  const to=some?$('names').value.split(/[\r\n,，]+/).map(x=>x.trim()).filter(Boolean):'all',items=readItems();
+  if(some&&!to.length){msg.className='msg bad';msg.textContent='請輸入至少一個玩家帳號';return}
+  if(!confirm(`確定派發？\n對象：${some?to.length+' 位玩家':'全體玩家'}\n標題：${$('title').value}\n獎勵：${sum(items)}`))return;
+  try{const j=await api('POST','/api/admin/gift',{to,title:$('title').value,body:$('body').value,from:$('from').value,expireDays:+$('days').value,includeNew:$('inc').checked,items});
+    msg.className='msg ok';msg.textContent=`✓ 已派發 ${j.created} 份（批次 ${j.batch}）`+(j.missing&&j.missing.length?`；找不到帳號：${j.missing.join('、')}`:'');load()}catch(e){msg.className='msg bad';msg.textContent='✗ '+e.message}};
+if(TOK){$('tok').value=TOK;enter()}
+</script>
+</body>
+</html>
