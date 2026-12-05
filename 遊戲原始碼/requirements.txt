@@ -1,5 +1,0 @@
-openpyxl
-pillow
-numpy
-scipy
-opencv-python-headless
